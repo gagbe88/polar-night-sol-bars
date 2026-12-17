@@ -40,7 +40,7 @@ EXIT_BLEND = -0.002
 SOFT_DRAWDOWN_BPS = 1200
 SOFT_TOP_N = 1
 SOFT_WEIGHT_BPS = 1500
-PROBE_BPS = 1500
+PROBE_BPS = 1000
 
 # Orders. The slippage caps survive a gap at the next open, and the impact cap keeps one order
 # small against the pool depth the state exposes.
