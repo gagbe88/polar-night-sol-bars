@@ -6,6 +6,8 @@ volatility, and holds the strongest few of them that still have positive momentu
 fixed share of equity. A holding leaves when its momentum turns negative, when it is well
 under water, or when the ranking moves on at a scheduled rebalance. When nothing clears the
 momentum bar the book sits in cash, with one small probe position while the best name turns up.
+It also stands aside entirely while the whole board is falling, since a rotation into the least
+bad name still pays fees for a loss when every name is going down.
 """
 
 import math
@@ -27,6 +29,8 @@ HOLD_BONUS = 1.0
 # Portfolio. How many symbols the book holds, the share of equity each one gets, and how often
 # the ranking may move it.
 TOP_N = 3
+REGIME_BARS = 6
+REGIME_MIN = 0.0
 TARGET_WEIGHT_BPS = 1900
 BREADTH_WEIGHT_BPS = 2200
 BREADTH_MIN = 5
@@ -113,6 +117,25 @@ class Rotation:
             total += w * (last / base - 1.0)
             weight += w
         return None if weight <= 0.0 else total / weight
+
+    def _regime(self):
+        """The average return over the last few hours across the symbols with the history for it.
+
+        One weak name is a rotation candidate; the whole board drifting down is not, and a book
+        that keeps buying into a falling board pays fees for nothing. None while too little is known.
+        """
+        total = 0.0
+        count = 0
+        for sym in self.symbols:
+            closes = self.closes[sym]
+            if len(closes) <= REGIME_BARS:
+                continue
+            base = closes[-1 - REGIME_BARS]
+            if base <= 0:
+                continue
+            total += closes[-1] / base - 1.0
+            count += 1
+        return None if count == 0 else total / count
 
     def _vol(self, closes):
         """Per bar standard deviation of the last day of returns, or None with too little history."""
@@ -216,8 +239,10 @@ class Rotation:
         # already held keeps its slot when it sits one rank behind a newcomer, so a small rank
         # swap alone does not pay two fees.
         top_n = SOFT_TOP_N if defensive else TOP_N
+        regime = self._regime()
+        board_up = regime is None or regime >= REGIME_MIN
         candidates = []
-        for i, (score, blend, sym) in enumerate(rows):
+        for i, (score, blend, sym) in enumerate(rows if board_up else ()):
             if score <= 0.0 or blend <= 0.0 or sym in exiting or not self._fresh(sym, batch):
                 continue
             holding = held.get(sym)
@@ -228,7 +253,7 @@ class Rotation:
 
         due = self.last_rebalance is None or state.seq - self.last_rebalance >= REBALANCE_EVERY
         weight_bps = min(self._weight_bps(rows, defensive), self.max_weight_bps)
-        if not target and rows and not defensive and self._fresh(rows[0][2], batch) and self._short_up(rows[0][2]):
+        if not target and rows and board_up and not defensive and self._fresh(rows[0][2], batch) and self._short_up(rows[0][2]):
             # Nothing clears the momentum bar: hold one small probe while the best name turns up.
             target = [rows[0][2]]
             weight_bps = PROBE_BPS
